@@ -13,8 +13,9 @@ USAGE:
 FEATURES:
   • Browse any folder — images AND videos, no pre-loading
   • Start Index: begin slideshow from any specific file (e.g. file #100 of 500)
-  • Option 1 — Skip Count: jump N files between bursts (or random 0–9)
-  • Option 2 — Consecutive Display: show N files per burst (or random 1–5)
+  • Option 1 — Skip Count: jump N files between bursts (or random 1–10 000)
+  • Option 2 — Consecutive Display: show N files per burst (or random 1–15)
+      → Random re-rolls AFTER EVERY BURST so each session is different
   • Duration: seconds each image is shown (videos play to end naturally)
   • Fullscreen: pure black, fade transitions, auto-advance, looping
   • HUD (auto-hides 3s): Prev / Pause / Next / Exit
@@ -45,50 +46,30 @@ def natural_key(s):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  DESIGN TOKENS  — single source of truth for the Apple black/blue palette
+#  DESIGN TOKENS
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Backgrounds
-BG          = "#000000"
-BG1         = "#0a0a0f"
-BG2         = "#0f0f17"
-BG3         = "#14141e"
-BG4         = "#1a1a26"
-BORDER      = "#1e1e2e"
-BORDER2     = "#252538"
+BG     = "#000000"
+BG1    = "#0a0a0f"
+BG2    = "#0f0f17"
+BG3    = "#14141e"
+BG4    = "#1a1a26"
+BORDER = "#1e1e2e"
+BORDER2 = "#252538"
 
-# Text
-TEXT        = "#ffffff"
-TEXT2       = "#c0c0d8"
-TEXT3       = "#8080a8"
-TEXT4       = "#505068"
+TEXT  = "#ffffff"
+TEXT2 = "#c0c0d8"
+TEXT3 = "#8080a8"
+TEXT4 = "#505068"
 
-# Accent — Apple blue
-BLUE        = "#0a84ff"
-BLUE_DIM    = "rgba(10,132,255,0.15)"
-BLUE_BORDER = "rgba(10,132,255,0.35)"
-BLUE_HOVER  = "#1a9aff"
-BLUE_PRESS  = "#0060cc"
+BLUE       = "#0a84ff"
+BLUE_HOVER = "#1a9aff"
+BLUE_PRESS = "#0060cc"
 
-# Success / info
-GREEN       = "#30d158"
-AMBER       = "#ff9f0a"
-
-# Card radius
 R_CARD = "14px"
 R_BTN  = "10px"
 R_SM   = "8px"
 R_XS   = "6px"
-
-
-def card_style(border_color=BORDER):
-    return f"""
-        QFrame {{
-            background: {BG2};
-            border: 1px solid {border_color};
-            border-radius: {R_CARD};
-        }}
-    """
 
 
 def label_style(color=TEXT2, size=12, weight=400, italic=False):
@@ -112,27 +93,6 @@ PRIMARY_BTN = f"""
     QPushButton:hover   {{ background: {BLUE_HOVER}; }}
     QPushButton:pressed {{ background: {BLUE_PRESS}; }}
     QPushButton:disabled {{ background: {BG4}; color: {TEXT4}; }}
-"""
-
-GHOST_BTN = f"""
-    QPushButton {{
-        background: {BG3}; color: {TEXT2}; border: 1px solid {BORDER2};
-        border-radius: {R_SM}; font-size: 12px; font-weight: 500;
-        padding: 0 16px;
-    }}
-    QPushButton:hover   {{ background: {BG4}; color: {TEXT}; border-color: {BORDER2}; }}
-    QPushButton:pressed {{ background: {BG2}; }}
-"""
-
-INPUT_STYLE = f"""
-    QLineEdit, QSpinBox {{
-        background: {BG3}; color: {TEXT};
-        border: 1px solid {BORDER2}; border-radius: {R_SM};
-        padding: 6px 12px; font-size: 13px;
-        selection-background-color: {BLUE};
-    }}
-    QLineEdit:focus, QSpinBox:focus {{ border-color: {BLUE}; }}
-    QSpinBox::up-button, QSpinBox::down-button {{ width: 0; }}
 """
 
 SCROLL_STYLE = f"""
@@ -184,7 +144,7 @@ NUM_SPIN_STYLE = f"""
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  NumericInput — +/− stepper
+#  NumericInput
 # ══════════════════════════════════════════════════════════════════════════════
 
 class NumericInput(QtWidgets.QWidget):
@@ -192,21 +152,12 @@ class NumericInput(QtWidgets.QWidget):
 
     def __init__(self, value=1, min_val=0, max_val=9999, parent=None):
         super().__init__(parent)
-        self._min = min_val
-        self._max = max_val
-
         outer = QtWidgets.QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
         frame = QtWidgets.QFrame()
-        frame.setStyleSheet(f"""
-            QFrame {{
-                background: {BG3};
-                border: 1px solid {BORDER2};
-                border-radius: {R_SM};
-            }}
-        """)
+        frame.setStyleSheet(f"QFrame {{ background: {BG3}; border: 1px solid {BORDER2}; border-radius: {R_SM}; }}")
         lay = QtWidgets.QHBoxLayout(frame)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -236,7 +187,7 @@ class NumericInput(QtWidgets.QWidget):
         outer.addWidget(frame)
 
     def setValue(self, v):
-        self._spin.setValue(max(self._min, min(self._max, v)))
+        self._spin.setValue(max(self._spin.minimum(), min(self._spin.maximum(), v)))
 
     def value(self):
         return self._spin.value()
@@ -248,20 +199,41 @@ class NumericInput(QtWidgets.QWidget):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  FullscreenViewer
+#  FullscreenViewer — live burst engine
 # ══════════════════════════════════════════════════════════════════════════════
 
 class FullscreenViewer(QtWidgets.QWidget):
+    """
+    Fullscreen slideshow with a LIVE burst engine:
+      • _burst_remain counts down files in the current burst
+      • When a burst is exhausted → skip is applied → new burst size is rolled
+      • Random values are rolled FRESH for every burst (truly random per session)
+    """
     closed = QtCore.pyqtSignal()
 
-    def __init__(self, files, sequence, duration_ms, parent=None):
+    def __init__(self, files, duration_ms,
+                 show_random=False, show_fixed=1,
+                 skip_random=False, skip_fixed=0,
+                 start_file_idx=0, parent=None):
         super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
-        self._files    = files
-        self._sequence = sequence
-        self._seq_idx  = 0
-        self._duration = duration_ms
-        self._paused   = False
+        self._files       = files
+        self._duration    = duration_ms
+        self._paused      = False
 
+        # Live burst state
+        self._show_random  = show_random
+        self._show_fixed   = show_fixed
+        self._skip_random  = skip_random
+        self._skip_fixed   = skip_fixed
+        self._file_cursor  = start_file_idx
+        self._burst_remain = 0
+        self._next_burst()
+
+        # History for backward navigation
+        self._history     = []
+        self._history_idx = -1
+
+        # Timers
         self._timer      = QTimer(self); self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._advance)
         self._hud_timer  = QTimer(self); self._hud_timer.setSingleShot(True)
@@ -292,10 +264,10 @@ class FullscreenViewer(QtWidgets.QWidget):
         self._player.mediaStatusChanged.connect(self._on_status)
         self._player.error.connect(lambda e: self._advance() if e else None)
 
-        # Fade overlay
-        self._fade_w   = QtWidgets.QWidget(self)
+        # Fade
+        self._fade_w  = QtWidgets.QWidget(self)
         self._fade_w.setStyleSheet(f"background: {BG};")
-        self._fade_fx  = QtWidgets.QGraphicsOpacityEffect(self._fade_w)
+        self._fade_fx = QtWidgets.QGraphicsOpacityEffect(self._fade_w)
         self._fade_w.setGraphicsEffect(self._fade_fx)
         self._fade_fx.setOpacity(0.0)
         self._fade_anim = QtCore.QPropertyAnimation(self._fade_fx, b"opacity")
@@ -303,10 +275,8 @@ class FullscreenViewer(QtWidgets.QWidget):
 
         # Progress bar
         self._pbar = QtWidgets.QProgressBar(self)
-        self._pbar.setRange(0, 1000)
-        self._pbar.setValue(0)
-        self._pbar.setTextVisible(False)
-        self._pbar.setFixedHeight(2)
+        self._pbar.setRange(0, 1000); self._pbar.setValue(0)
+        self._pbar.setTextVisible(False); self._pbar.setFixedHeight(2)
         self._pbar.setStyleSheet(f"""
             QProgressBar {{ background: rgba(255,255,255,0.05); border: none; }}
             QProgressBar::chunk {{
@@ -353,10 +323,10 @@ class FullscreenViewer(QtWidgets.QWidget):
 
         btns = QtWidgets.QHBoxLayout(); btns.setSpacing(8)
         for text, slot, danger in [
-            ("← Prev",     self._prev,           False),
-            ("⏸  Pause",   self._toggle_pause,   False),
-            ("Next →",     self._advance_manual,  False),
-            ("✕  Exit",    self._exit,            True),
+            ("← Prev",    self._prev,          False),
+            ("⏸  Pause",  self._toggle_pause,  False),
+            ("Next →",    self._advance_manual, False),
+            ("✕  Exit",   self._exit,           True),
         ]:
             b = QtWidgets.QPushButton(text)
             b.setFixedHeight(32); b.setCursor(Qt.PointingHandCursor)
@@ -381,11 +351,41 @@ class FullscreenViewer(QtWidgets.QWidget):
 
         QTimer.singleShot(0, self._init_show)
 
+    # ── Live burst engine ─────────────────────────────────────────────────
+
+    def _next_burst(self):
+        """Roll a fresh burst size (random or fixed)."""
+        if self._show_random:
+            self._burst_remain = random.randint(1, 15)
+        else:
+            self._burst_remain = max(1, self._show_fixed)
+
+    def _consume_one(self):
+        """
+        Get the next file index from the live engine.
+        Decrements burst counter; when exhausted, applies skip + rolls new burst.
+        """
+        n = len(self._files)
+        idx = self._file_cursor % n
+        self._file_cursor += 1
+        self._burst_remain -= 1
+        if self._burst_remain <= 0:
+            skip_n = random.randint(1, 10000) if self._skip_random else self._skip_fixed
+            self._file_cursor += skip_n
+            self._next_burst()
+        return idx
+
+    # ── Init / layout ─────────────────────────────────────────────────────
+
     def _init_show(self):
         screen = QApplication.primaryScreen()
         if screen:
             self.setGeometry(screen.geometry())
         self.showFullScreen()
+        # Seed with first file
+        first_idx = self._consume_one()
+        self._history = [first_idx]
+        self._history_idx = 0
         self._load_current()
 
     def _layout(self):
@@ -404,18 +404,19 @@ class FullscreenViewer(QtWidgets.QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e); self._layout()
 
-    # ── core ──────────────────────────────────────────────────────────────
+    # ── Core display ──────────────────────────────────────────────────────
 
     def _load_current(self):
-        if not self._sequence: self._exit(); return
-        idx  = self._sequence[self._seq_idx % len(self._sequence)]
+        if not self._history:
+            self._exit(); return
+        idx  = self._history[self._history_idx]
         path = self._files[idx]
         ext  = os.path.splitext(path)[1].lower()
 
         self._hud_name.setText(os.path.basename(path))
         self._hud_counter.setText(
             f"File {idx + 1} of {len(self._files)}  ·  "
-            f"Step {(self._seq_idx % len(self._sequence)) + 1} / {len(self._sequence)}")
+            f"Shown {self._history_idx + 1}")
 
         self._fade_anim.stop()
         try: self._fade_anim.finished.disconnect()
@@ -433,7 +434,8 @@ class FullscreenViewer(QtWidgets.QWidget):
         if ext in IMAGE_EXT:
             self._video_w.hide(); self._img.show()
             pix = QtGui.QPixmap(path)
-            if pix.isNull(): self._advance(); return
+            if pix.isNull():
+                self._advance(); return
             self._img.setPixmap(
                 pix.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
             self._pbar.setValue(0)
@@ -446,7 +448,8 @@ class FullscreenViewer(QtWidgets.QWidget):
             self._pbar.setValue(0)
             self._player.setMedia(QtMultimedia.QMediaContent(
                 QtCore.QUrl.fromLocalFile(os.path.abspath(path))))
-            if not self._paused: self._player.play()
+            if not self._paused:
+                self._player.play()
         else:
             self._advance(); return
 
@@ -462,13 +465,15 @@ class FullscreenViewer(QtWidgets.QWidget):
     def _tick_progress(self):
         if self._paused: return
         elapsed = QtCore.QTime.currentTime().msecsSinceStartOfDay() - self._prog_start
-        self._pbar.setValue(min(1000, int(elapsed / max(self._duration,1) * 1000)))
+        self._pbar.setValue(min(1000, int(elapsed / max(self._duration, 1) * 1000)))
 
-    # ── navigation ────────────────────────────────────────────────────────
+    # ── Navigation ────────────────────────────────────────────────────────
 
     def _advance(self):
         self._timer.stop(); self._prog_timer.stop()
-        self._seq_idx = (self._seq_idx + 1) % len(self._sequence)
+        new_idx = self._consume_one()
+        self._history.append(new_idx)
+        self._history_idx = len(self._history) - 1
         self._load_current()
 
     def _advance_manual(self):
@@ -477,7 +482,8 @@ class FullscreenViewer(QtWidgets.QWidget):
 
     def _prev(self):
         self._timer.stop(); self._prog_timer.stop(); self._player.stop()
-        self._seq_idx = (self._seq_idx - 1) % len(self._sequence)
+        if self._history_idx > 0:
+            self._history_idx -= 1
         self._load_current()
 
     def _toggle_pause(self):
@@ -487,7 +493,7 @@ class FullscreenViewer(QtWidgets.QWidget):
             self._timer.stop(); self._prog_timer.stop(); self._player.pause()
         else:
             self._player.play()
-            idx = self._sequence[self._seq_idx % len(self._sequence)]
+            idx = self._history[self._history_idx]
             if os.path.splitext(self._files[idx])[1].lower() in IMAGE_EXT:
                 self._prog_start = QtCore.QTime.currentTime().msecsSinceStartOfDay()
                 self._timer.start(self._duration); self._prog_timer.start()
@@ -507,21 +513,22 @@ class FullscreenViewer(QtWidgets.QWidget):
     def _hide_hud(self):
         self._hud.hide(); self.setCursor(Qt.BlankCursor)
 
-    # ── events ────────────────────────────────────────────────────────────
+    # ── Events ────────────────────────────────────────────────────────────
 
-    def mouseMoveEvent(self, e): self._show_hud(); super().mouseMoveEvent(e)
+    def mouseMoveEvent(self, e):
+        self._show_hud(); super().mouseMoveEvent(e)
 
     def keyPressEvent(self, e):
         k = e.key()
-        if   k == Qt.Key_Escape:     self._exit()
-        elif k == Qt.Key_Space:      self._toggle_pause()
-        elif k == Qt.Key_Right:      self._advance_manual()
-        elif k == Qt.Key_Left:       self._prev()
+        if   k == Qt.Key_Escape:  self._exit()
+        elif k == Qt.Key_Space:   self._toggle_pause()
+        elif k == Qt.Key_Right:   self._advance_manual()
+        elif k == Qt.Key_Left:    self._prev()
         else: self._show_hud(); super().keyPressEvent(e)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  OptionCard — reusable section card
+#  OptionCard
 # ══════════════════════════════════════════════════════════════════════════════
 
 class OptionCard(QtWidgets.QFrame):
@@ -538,9 +545,8 @@ class OptionCard(QtWidgets.QFrame):
         self._vbox.setContentsMargins(0, 0, 0, 0)
         self._vbox.setSpacing(0)
 
-        # Header bar
         head = QtWidgets.QWidget()
-        head.setFixedHeight(46)
+        head.setFixedHeight(40)
         head.setStyleSheet(f"""
             QWidget {{
                 background: {BG3};
@@ -550,14 +556,12 @@ class OptionCard(QtWidgets.QFrame):
             }}
         """)
         hl = QtWidgets.QHBoxLayout(head)
-        hl.setContentsMargins(20, 0, 20, 0)
-        hl.setSpacing(10)
-
+        hl.setContentsMargins(16, 0, 16, 0)
+        hl.setSpacing(8)
         icon_lbl = QtWidgets.QLabel(icon)
-        icon_lbl.setStyleSheet("font-size: 16px; background: transparent; border: none;")
+        icon_lbl.setStyleSheet("font-size: 14px; background: transparent; border: none;")
         title_lbl = QtWidgets.QLabel(title.upper())
         title_lbl.setStyleSheet(section_title_style())
-
         hl.addWidget(icon_lbl)
         hl.addWidget(title_lbl)
         hl.addStretch()
@@ -566,8 +570,8 @@ class OptionCard(QtWidgets.QFrame):
         self._body = QtWidgets.QWidget()
         self._body.setStyleSheet("background: transparent; border: none;")
         self._body_lay = QtWidgets.QVBoxLayout(self._body)
-        self._body_lay.setContentsMargins(22, 18, 22, 20)
-        self._body_lay.setSpacing(12)
+        self._body_lay.setContentsMargins(16, 12, 16, 14)
+        self._body_lay.setSpacing(8)
         self._vbox.addWidget(self._body)
 
     def body(self):
@@ -575,7 +579,7 @@ class OptionCard(QtWidgets.QFrame):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  MainWindow
+#  MainWindow — 2-column compact layout
 # ══════════════════════════════════════════════════════════════════════════════
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -583,7 +587,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("SlideFlow")
-        self.setMinimumSize(640, 780)
+        self.setMinimumSize(1100, 680)
         self._folder  = ""
         self._files   = []
         self._viewer  = None
@@ -596,8 +600,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._load_folder(last)
 
         geo = self._settings.value("geometry")
-        if geo: self.restoreGeometry(geo)
-        else:   self.resize(680, 860)
+        if geo:
+            self.restoreGeometry(geo)
+        else:
+            self.resize(1280, 780)
 
     # ── UI ─────────────────────────────────────────────────────────────────
 
@@ -608,7 +614,7 @@ class MainWindow(QtWidgets.QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Scroll area
+        # Scroll area (needed if window is resized very small)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
@@ -617,47 +623,45 @@ class MainWindow(QtWidgets.QMainWindow):
 
         page = QtWidgets.QWidget()
         page.setStyleSheet(f"background: {BG1};")
-        lay = QtWidgets.QVBoxLayout(page)
-        lay.setContentsMargins(32, 36, 32, 40)
-        lay.setSpacing(14)
+        page_lay = QtWidgets.QVBoxLayout(page)
+        page_lay.setContentsMargins(28, 24, 28, 20)
+        page_lay.setSpacing(12)
 
-        # ── Logo + title ───────────────────────────────────────────────────
+        # ── Header row ─────────────────────────────────────────────────────
         hdr = QtWidgets.QHBoxLayout()
-        hdr.setSpacing(16)
+        hdr.setSpacing(14)
 
-        logo_bg = QtWidgets.QLabel()
-        logo_bg.setFixedSize(52, 52)
-        logo_bg.setAlignment(Qt.AlignCenter)
-        logo_bg.setText("▶")
-        logo_bg.setStyleSheet(f"""
+        logo = QtWidgets.QLabel("▶")
+        logo.setFixedSize(44, 44)
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setStyleSheet(f"""
             QLabel {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
                     stop:0 {BLUE}, stop:1 #5ac8fa);
-                border-radius: 14px;
-                font-size: 22px;
-                color: #ffffff;
+                border-radius: 12px; font-size: 20px; color: #ffffff;
             }}
         """)
 
-        title_col = QtWidgets.QVBoxLayout(); title_col.setSpacing(4)
         t1 = QtWidgets.QLabel("SlideFlow")
-        t1.setStyleSheet(f"font-size: 24px; font-weight: 700; color: {TEXT}; "
+        t1.setStyleSheet(f"font-size: 22px; font-weight: 700; color: {TEXT}; "
                          "background: transparent; border: none; letter-spacing: -0.5px;")
-        t2 = QtWidgets.QLabel("Fullscreen slideshow for photos & videos")
+        t2 = QtWidgets.QLabel("  —  Fullscreen slideshow for photos & videos")
         t2.setStyleSheet(f"font-size: 12px; color: {TEXT4}; "
                          "background: transparent; border: none; font-style: italic;")
-        title_col.addWidget(t1); title_col.addWidget(t2)
-        hdr.addWidget(logo_bg); hdr.addLayout(title_col); hdr.addStretch()
-        lay.addLayout(hdr)
-        lay.addSpacing(6)
+        hdr.addWidget(logo)
+        hdr.addWidget(t1)
+        hdr.addWidget(t2)
+        hdr.addStretch()
+        page_lay.addLayout(hdr)
 
-        # ── CARD 1 — Folder ────────────────────────────────────────────────
+        # ── TOP ROW: Folder (full width) ───────────────────────────────────
         folder_card = OptionCard("📁", "Source Folder")
-        folder_card.body().setSpacing(10)
+        folder_card.body().setSpacing(6)
 
         row1 = QtWidgets.QHBoxLayout(); row1.setSpacing(10)
-        self._folder_lbl = QtWidgets.QLabel("Click Browse to choose a folder with images or videos")
-        self._folder_lbl.setFixedHeight(42)
+        self._folder_lbl = QtWidgets.QLabel(
+            "Click Browse to choose a folder with images or videos")
+        self._folder_lbl.setFixedHeight(38)
         self._folder_lbl.setCursor(Qt.PointingHandCursor)
         self._folder_lbl.setStyleSheet(f"""
             QLabel {{
@@ -671,68 +675,75 @@ class MainWindow(QtWidgets.QMainWindow):
         self._folder_lbl.mousePressEvent = lambda e: self._browse_folder()
 
         browse_btn = QtWidgets.QPushButton("Browse")
-        browse_btn.setFixedSize(96, 42)
+        browse_btn.setFixedSize(90, 38)
         browse_btn.setStyleSheet(PRIMARY_BTN)
         browse_btn.clicked.connect(self._browse_folder)
-        row1.addWidget(self._folder_lbl, 1); row1.addWidget(browse_btn)
+        row1.addWidget(self._folder_lbl, 1)
+        row1.addWidget(browse_btn)
         folder_card.body().addLayout(row1)
 
         self._folder_info = QtWidgets.QLabel("")
         self._folder_info.setStyleSheet(label_style(TEXT4, 11))
         folder_card.body().addWidget(self._folder_info)
-        lay.addWidget(folder_card)
+        page_lay.addWidget(folder_card)
 
-        # ── CARD 2 — Start Index ───────────────────────────────────────────
-        idx_card = OptionCard("🎯", "Start Index  —  Begin From a Specific File")
-        idx_card.body().setSpacing(10)
+        # ── 2-COLUMN GRID: all option cards side-by-side ───────────────────
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(12)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        # LEFT COL: Start Index  +  Skip Count
+        # RIGHT COL: Consecutive Display  +  Duration
+
+        # ── Start Index ────────────────────────────────────────────────────
+        idx_card = OptionCard("🎯", "Start Index")
+        idx_card.body().setSpacing(6)
 
         idx_desc = QtWidgets.QLabel(
-            "Choose which file the slideshow starts from. Useful when you have hundreds of files "
-            "and want to begin partway through. The slideshow loops — it will eventually show "
-            "all files regardless of start point.")
+            "Which file to start from. The slideshow loops — all files "
+            "will eventually be shown regardless of start point.")
         idx_desc.setWordWrap(True)
-        idx_desc.setStyleSheet(label_style(TEXT3, 12))
+        idx_desc.setStyleSheet(label_style(TEXT3, 11))
         idx_card.body().addWidget(idx_desc)
 
-        idx_ctrl = QtWidgets.QHBoxLayout(); idx_ctrl.setSpacing(14)
+        idx_ctrl = QtWidgets.QHBoxLayout(); idx_ctrl.setSpacing(10)
         self._start_idx_num = NumericInput(value=1, min_val=1, max_val=9999)
         self._start_idx_num.valueChanged.connect(self._on_start_idx_changed)
         idx_ctrl.addWidget(self._start_idx_num)
-
         self._start_idx_info = QtWidgets.QLabel("— load a folder first —")
         self._start_idx_info.setStyleSheet(label_style(TEXT4, 11, italic=True))
         idx_ctrl.addWidget(self._start_idx_info)
         idx_ctrl.addStretch()
         idx_card.body().addLayout(idx_ctrl)
 
-        # File list preview strip
         self._idx_preview = QtWidgets.QLabel("")
         self._idx_preview.setWordWrap(True)
         self._idx_preview.setStyleSheet(f"""
             QLabel {{
                 background: {BG3}; border: 1px solid {BORDER};
-                border-radius: {R_SM}; padding: 10px 14px;
-                color: {TEXT3}; font-size: 11px;
+                border-radius: {R_SM}; padding: 8px 12px;
+                color: {TEXT3}; font-size: 10px;
                 font-family: 'SF Mono','Courier New',monospace;
-                line-height: 160%;
+                line-height: 150%;
             }}
         """)
         self._idx_preview.hide()
         idx_card.body().addWidget(self._idx_preview)
-        lay.addWidget(idx_card)
+        grid.addWidget(idx_card, 0, 0)
 
-        # ── CARD 3 — Skip Count ────────────────────────────────────────────
+        # ── Skip Count ─────────────────────────────────────────────────────
         skip_card = OptionCard("⏭", "Skip Count  —  Option 1")
-        skip_card.body().setSpacing(10)
+        skip_card.body().setSpacing(6)
 
         skip_desc = QtWidgets.QLabel(
-            "After showing each consecutive burst, the slideshow jumps over this many files "
-            "before starting the next burst.  Set to 0 to show all files without any gaps.")
+            "How many files to jump over between bursts. "
+            "Set to 0 to show everything without gaps.")
         skip_desc.setWordWrap(True)
-        skip_desc.setStyleSheet(label_style(TEXT3, 12))
+        skip_desc.setStyleSheet(label_style(TEXT3, 11))
         skip_card.body().addWidget(skip_desc)
 
-        skip_ctrl = QtWidgets.QHBoxLayout(); skip_ctrl.setSpacing(16)
+        skip_ctrl = QtWidgets.QHBoxLayout(); skip_ctrl.setSpacing(12)
         self._skip_num = NumericInput(value=0, min_val=0, max_val=999)
         self._skip_num.valueChanged.connect(lambda _: self._update_examples())
         skip_ctrl.addWidget(self._skip_num)
@@ -742,7 +753,7 @@ class MainWindow(QtWidgets.QMainWindow):
         skip_ctrl.addWidget(self._skip_or_lbl)
 
         self._skip_rnd = QtWidgets.QCheckBox(
-            "Random skip count  (1 – 10 000, new random value every burst)")
+            "Random  (1–10 000 per burst)")
         self._skip_rnd.setStyleSheet(TOGGLE_STYLE)
         self._skip_rnd.stateChanged.connect(self._on_skip_rnd)
         skip_ctrl.addWidget(self._skip_rnd)
@@ -752,20 +763,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self._skip_ex = QtWidgets.QLabel("")
         self._skip_ex.setStyleSheet(label_style(TEXT4, 11, italic=True))
         skip_card.body().addWidget(self._skip_ex)
-        lay.addWidget(skip_card)
+        grid.addWidget(skip_card, 1, 0)
 
-        # ── CARD 4 — Consecutive Display ──────────────────────────────────
+        # ── Consecutive Display ────────────────────────────────────────────
         show_card = OptionCard("🎞", "Consecutive Display  —  Option 2")
-        show_card.body().setSpacing(10)
+        show_card.body().setSpacing(6)
 
         show_desc = QtWidgets.QLabel(
-            "Each burst shows this many consecutive files before applying the next skip. "
-            "Example — Skip 10, Show 5:  shows files 1–5  →  skips 6–15  →  shows 16–20  →  skips 21–30 …")
+            "How many consecutive files to show per burst before the next skip. "
+            "Example: Skip 10, Show 5 → files 1–5, skip 6–15, files 16–20 …")
         show_desc.setWordWrap(True)
-        show_desc.setStyleSheet(label_style(TEXT3, 12))
+        show_desc.setStyleSheet(label_style(TEXT3, 11))
         show_card.body().addWidget(show_desc)
 
-        show_ctrl = QtWidgets.QHBoxLayout(); show_ctrl.setSpacing(16)
+        show_ctrl = QtWidgets.QHBoxLayout(); show_ctrl.setSpacing(12)
         self._show_num = NumericInput(value=1, min_val=1, max_val=999)
         self._show_num.valueChanged.connect(lambda _: self._update_examples())
         show_ctrl.addWidget(self._show_num)
@@ -775,7 +786,7 @@ class MainWindow(QtWidgets.QMainWindow):
         show_ctrl.addWidget(self._show_or_lbl)
 
         self._show_rnd = QtWidgets.QCheckBox(
-            "Random display count  (1 – 15, new random value every burst)")
+            "Random  (1–15 per burst)")
         self._show_rnd.setStyleSheet(TOGGLE_STYLE)
         self._show_rnd.stateChanged.connect(self._on_show_rnd)
         show_ctrl.addWidget(self._show_rnd)
@@ -785,20 +796,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self._show_ex = QtWidgets.QLabel("")
         self._show_ex.setStyleSheet(label_style(TEXT4, 11, italic=True))
         show_card.body().addWidget(self._show_ex)
-        lay.addWidget(show_card)
+        grid.addWidget(show_card, 0, 1)
 
-        # ── CARD 5 — Duration ──────────────────────────────────────────────
+        # ── Duration ───────────────────────────────────────────────────────
         dur_card = OptionCard("⏱", "Image Display Duration")
-        dur_card.body().setSpacing(10)
+        dur_card.body().setSpacing(6)
 
         dur_desc = QtWidgets.QLabel(
-            "How long each image stays on screen before the slideshow automatically advances. "
-            "Videos always play to their natural end — this setting does not affect them.")
+            "Seconds each image stays on screen. "
+            "Videos always play to their natural end — unaffected by this.")
         dur_desc.setWordWrap(True)
-        dur_desc.setStyleSheet(label_style(TEXT3, 12))
+        dur_desc.setStyleSheet(label_style(TEXT3, 11))
         dur_card.body().addWidget(dur_desc)
 
-        dur_ctrl = QtWidgets.QHBoxLayout(); dur_ctrl.setSpacing(12)
+        dur_ctrl = QtWidgets.QHBoxLayout(); dur_ctrl.setSpacing(10)
         self._dur_num = NumericInput(value=4, min_val=1, max_val=120)
         dur_ctrl.addWidget(self._dur_num)
         sec_lbl = QtWidgets.QLabel("seconds per image")
@@ -806,15 +817,16 @@ class MainWindow(QtWidgets.QMainWindow):
         dur_ctrl.addWidget(sec_lbl)
         dur_ctrl.addStretch()
         dur_card.body().addLayout(dur_ctrl)
-        lay.addWidget(dur_card)
+        grid.addWidget(dur_card, 1, 1)
 
-        lay.addStretch(1)
+        page_lay.addLayout(grid)
+        page_lay.addStretch(1)
         scroll.setWidget(page)
         root.addWidget(scroll, 1)
 
         # ── Bottom bar ─────────────────────────────────────────────────────
         bot = QtWidgets.QWidget()
-        bot.setFixedHeight(84)
+        bot.setFixedHeight(72)
         bot.setStyleSheet(f"""
             QWidget {{
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
@@ -823,11 +835,11 @@ class MainWindow(QtWidgets.QMainWindow):
             }}
         """)
         bl = QtWidgets.QHBoxLayout(bot)
-        bl.setContentsMargins(32, 16, 32, 16)
-        bl.setSpacing(22)
+        bl.setContentsMargins(28, 12, 28, 12)
+        bl.setSpacing(20)
 
         self._start_btn = QtWidgets.QPushButton("▶   Start Fullscreen Slideshow")
-        self._start_btn.setFixedHeight(48)
+        self._start_btn.setFixedHeight(44)
         self._start_btn.setEnabled(False)
         self._start_btn.clicked.connect(self._start)
         self._start_btn.setStyleSheet(f"""
@@ -835,7 +847,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
                     stop:0 {BLUE}, stop:1 #5ac8fa);
                 color: #ffffff; border: none; border-radius: 12px;
-                font-size: 16px; font-weight: 700; letter-spacing: -0.3px;
+                font-size: 15px; font-weight: 700; letter-spacing: -0.3px;
             }}
             QPushButton:hover {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
@@ -845,20 +857,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
                     stop:0 {BLUE_PRESS}, stop:1 #40a8e0);
             }}
-            QPushButton:disabled {{
-                background: {BG4}; color: {TEXT4};
-            }}
+            QPushButton:disabled {{ background: {BG4}; color: {TEXT4}; }}
         """)
 
-        hint_col = QtWidgets.QVBoxLayout(); hint_col.setSpacing(3)
-        h1 = QtWidgets.QLabel("Press  Esc  to exit fullscreen at any time")
-        h1.setStyleSheet(label_style(TEXT4, 11))
-        h2 = QtWidgets.QLabel("Space = pause  ·  ← → = navigate")
-        h2.setStyleSheet(label_style(TEXT4, 11))
-        hint_col.addWidget(h1); hint_col.addWidget(h2)
+        hint_lbl = QtWidgets.QLabel(
+            "Esc = exit  ·  Space = pause  ·  ← → = navigate")
+        hint_lbl.setStyleSheet(label_style(TEXT4, 11))
 
         bl.addWidget(self._start_btn, 1)
-        bl.addLayout(hint_col)
+        bl.addWidget(hint_lbl)
         root.addWidget(bot)
 
         self._update_examples()
@@ -891,7 +898,6 @@ class MainWindow(QtWidgets.QMainWindow):
         n_vid = sum(1 for f in files if os.path.splitext(f)[1].lower() in VIDEO_EXT)
         total = len(files)
 
-        # Folder label
         display_name = os.path.basename(folder) or folder
         self._folder_lbl.setText(f"  {display_name}")
         self._folder_lbl.setStyleSheet(f"""
@@ -909,15 +915,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if n_vid: parts.append(f"🎬  {n_vid} video{'s' if n_vid != 1 else ''}")
         summary = "   ·   ".join(parts) if parts else "⚠  No supported files found"
         self._folder_info.setText(summary)
-        color = TEXT3 if files else "#ff453a"
-        self._folder_info.setStyleSheet(label_style(color, 11))
+        self._folder_info.setStyleSheet(
+            label_style(TEXT3 if files else "#ff453a", 11))
 
-        # Update start-index control
         if total > 0:
             self._start_idx_num.setValue(1)
             self._start_idx_num._spin.setMaximum(total)
             self._start_idx_info.setText(
-                f"Files are sorted alphabetically  ·  "
                 f"Enter a number from 1 to {total}")
             self._start_idx_info.setStyleSheet(label_style(TEXT3, 11))
             self._update_idx_preview()
@@ -938,27 +942,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self._update_idx_preview()
 
     def _update_idx_preview(self):
-        if not self._files:
-            return
+        if not self._files: return
         total = len(self._files)
         idx   = max(0, min(self._start_idx_num.value() - 1, total - 1))
 
         lines = []
-        # Show the target file and 2 neighbours on each side
         for offset in range(-2, 4):
             i = idx + offset
             if 0 <= i < total:
                 name   = os.path.basename(self._files[i])
                 ext    = os.path.splitext(name)[1].lower()
                 icon   = "🎬" if ext in VIDEO_EXT else "🖼"
-                marker = "  ◀  ← starts here" if offset == 0 else ""
+                marker = "  ◀  starts here" if offset == 0 else ""
                 bold_s = "<b>" if offset == 0 else ""
                 bold_e = "</b>" if offset == 0 else ""
                 col    = TEXT if offset == 0 else TEXT4
                 lines.append(
                     f"<span style='color:{col}'>"
-                    f"  [{i+1:>4}]  {icon}  {bold_s}{name}{bold_e}{marker}"
-                    f"</span>")
+                    f"[{i+1:>4}] {icon} {bold_s}{name}{bold_e}{marker}</span>")
 
         self._idx_preview.setTextFormat(Qt.RichText)
         self._idx_preview.setText("<br>".join(lines))
@@ -994,38 +995,26 @@ class MainWindow(QtWidgets.QMainWindow):
         dt = "random (1–15)" if dr else str(d)
 
         self._skip_ex.setText(
-            f"→  After each burst, skip {st} file(s) before the next burst")
+            f"→  After each burst, skip {st} file(s)")
         self._show_ex.setText(
-            f"→  Each burst shows {dt} file(s), then skips {st} file(s), then repeats")
+            f"→  Show {dt} file(s) per burst, then skip {st}")
 
-    # ── Build sequence & start ────────────────────────────────────────────
-
-    def _build_sequence(self, start_idx):
-        if not self._files: return []
-        sr = self._skip_rnd.isChecked()
-        dr = self._show_rnd.isChecked()
-        sf = self._skip_num.value()
-        df = self._show_num.value()
-        n  = len(self._files)
-
-        seq   = []
-        i     = start_idx  # absolute file index (wraps via % n)
-        limit = max(n * 2, 300)
-        while len(seq) < limit:
-            show_n = random.randint(1, 15) if dr else df
-            skip_n = random.randint(1, 10000) if sr else sf
-            for _ in range(show_n):
-                seq.append(i % n)
-                i += 1
-            i += skip_n
-        return seq
+    # ── Start ─────────────────────────────────────────────────────────────
 
     def _start(self):
         if not self._files: return
-        start_idx = max(0, min(self._start_idx_num.value() - 1, len(self._files) - 1))
-        seq       = self._build_sequence(start_idx)
-        dur_ms    = self._dur_num.value() * 1000
-        self._viewer = FullscreenViewer(self._files, seq, dur_ms)
+        start_idx = max(0, min(
+            self._start_idx_num.value() - 1, len(self._files) - 1))
+        dur_ms = self._dur_num.value() * 1000
+        self._viewer = FullscreenViewer(
+            files          = self._files,
+            duration_ms    = dur_ms,
+            show_random    = self._show_rnd.isChecked(),
+            show_fixed     = self._show_num.value(),
+            skip_random    = self._skip_rnd.isChecked(),
+            skip_fixed     = self._skip_num.value(),
+            start_file_idx = start_idx,
+        )
         self._viewer.closed.connect(self._on_viewer_closed)
         self._viewer.showFullScreen()
 
@@ -1045,8 +1034,10 @@ class MainWindow(QtWidgets.QMainWindow):
         pal.setColor(QtGui.QPalette.ButtonText,       c(255, 255, 255))
         pal.setColor(QtGui.QPalette.Highlight,        c(10, 132, 255))
         pal.setColor(QtGui.QPalette.HighlightedText,  c(255, 255, 255))
-        pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.Text,       c(80, 80, 104))
-        pal.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.WindowText, c(80, 80, 104))
+        pal.setColor(QtGui.QPalette.Disabled,
+                     QtGui.QPalette.Text, c(80, 80, 104))
+        pal.setColor(QtGui.QPalette.Disabled,
+                     QtGui.QPalette.WindowText, c(80, 80, 104))
         QApplication.setPalette(pal)
         QApplication.instance().setStyleSheet(f"""
             QMainWindow, QWidget {{
