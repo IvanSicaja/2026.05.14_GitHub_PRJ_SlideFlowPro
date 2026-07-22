@@ -737,11 +737,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._skip_num.valueChanged.connect(lambda _: self._update_examples())
         skip_ctrl.addWidget(self._skip_num)
 
-        sep1 = QtWidgets.QLabel("or"); sep1.setStyleSheet(label_style(TEXT4, 11))
-        skip_ctrl.addWidget(sep1)
+        self._skip_or_lbl = QtWidgets.QLabel("or")
+        self._skip_or_lbl.setStyleSheet(label_style(TEXT4, 11))
+        skip_ctrl.addWidget(self._skip_or_lbl)
 
         self._skip_rnd = QtWidgets.QCheckBox(
-            "Random skip count  (picks 0–9 at random for every burst)")
+            "Random skip count  (1 – 10 000, new random value every burst)")
         self._skip_rnd.setStyleSheet(TOGGLE_STYLE)
         self._skip_rnd.stateChanged.connect(self._on_skip_rnd)
         skip_ctrl.addWidget(self._skip_rnd)
@@ -769,11 +770,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._show_num.valueChanged.connect(lambda _: self._update_examples())
         show_ctrl.addWidget(self._show_num)
 
-        sep2 = QtWidgets.QLabel("or"); sep2.setStyleSheet(label_style(TEXT4, 11))
-        show_ctrl.addWidget(sep2)
+        self._show_or_lbl = QtWidgets.QLabel("or")
+        self._show_or_lbl.setStyleSheet(label_style(TEXT4, 11))
+        show_ctrl.addWidget(self._show_or_lbl)
 
         self._show_rnd = QtWidgets.QCheckBox(
-            "Random display count  (picks 1–5 at random for every burst)")
+            "Random display count  (1 – 15, new random value every burst)")
         self._show_rnd.setStyleSheet(TOGGLE_STYLE)
         self._show_rnd.stateChanged.connect(self._on_show_rnd)
         show_ctrl.addWidget(self._show_rnd)
@@ -966,11 +968,21 @@ class MainWindow(QtWidgets.QMainWindow):
     # ── Reactive callbacks ────────────────────────────────────────────────
 
     def _on_skip_rnd(self, state):
-        self._skip_num.setEnabled(state != Qt.Checked)
+        if state == Qt.Checked:
+            self._skip_num.hide()
+            self._skip_or_lbl.hide()
+        else:
+            self._skip_num.show()
+            self._skip_or_lbl.show()
         self._update_examples()
 
     def _on_show_rnd(self, state):
-        self._show_num.setEnabled(state != Qt.Checked)
+        if state == Qt.Checked:
+            self._show_num.hide()
+            self._show_or_lbl.hide()
+        else:
+            self._show_num.show()
+            self._show_or_lbl.show()
         self._update_examples()
 
     def _update_examples(self):
@@ -978,8 +990,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dr = self._show_rnd.isChecked()
         s  = self._skip_num.value()
         d  = self._show_num.value()
-        st = "random (0–9)" if sr else str(s)
-        dt = "random (1–5)" if dr else str(d)
+        st = "random (1–10 000)" if sr else str(s)
+        dt = "random (1–15)" if dr else str(d)
 
         self._skip_ex.setText(
             f"→  After each burst, skip {st} file(s) before the next burst")
@@ -1000,8 +1012,8 @@ class MainWindow(QtWidgets.QMainWindow):
         i     = start_idx  # absolute file index (wraps via % n)
         limit = max(n * 2, 300)
         while len(seq) < limit:
-            show_n = random.randint(1, 5) if dr else df
-            skip_n = random.randint(0, 9) if sr else sf
+            show_n = random.randint(1, 15) if dr else df
+            skip_n = random.randint(1, 10000) if sr else sf
             for _ in range(show_n):
                 seq.append(i % n)
                 i += 1
